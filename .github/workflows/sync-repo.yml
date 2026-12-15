@@ -1,0 +1,51 @@
+name: Update plugin list
+
+# Checks each plugin's dist/latest.zip and updates repo.json when a new build
+# is pushed. Runs every 30 minutes, and can be started by hand from the
+# Actions tab ("Run workflow").
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only report what would change"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-repo
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check plugin zips
+        id: sync
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >
+          python3 .github/scripts/sync_repo.py
+          ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Commit repo.json
+        # Runs even if one plugin could not be checked, so the others still
+        # get their update; that plugin's entry is left as it was.
+        if: always() && steps.sync.outputs.changed == 'true' && !inputs.dry_run
+        env:
+          SUMMARY: ${{ steps.sync.outputs.summary }}
+        run: |
+          python3 -c "import json; json.load(open('repo.json'))"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add repo.json
+          git commit -m "Update plugin list: $SUMMARY"
+          git pull --rebase origin main
+          git push
